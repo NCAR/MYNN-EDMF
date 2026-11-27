@@ -4543,15 +4543,17 @@ IF (bl_mynn_mixqt == 0) THEN
       a(1)=zero
       b(1)=one + dtz(k)*khdz(k+1)*rhoinv(k)
       c(1)=    - dtz(k)*khdz(k+1)*rhoinv(k)
-      d(1)=sqc(k)+dtz(k)*rhosfc*flqc*rhoinv(k) + qcd(k)*delt             &
-          &    - dtz(k)*rhoinv(k)*(upcont(k+1)+dncont(k+1))                        &
+      d(1)=sqc(k) + dtz(k)*rhosfc*flqc*rhoinv(k)            &
+          &    + qcd(k)*delt                                &
+          &    - dtz(k)*rhoinv(k)*(upcont(k+1)+dncont(k+1)) &
           &    + det_sqc(k)*delt
     
       DO k=kts+1,kte-1
          a(k)=   - dtz(k)*khdz(k)*rhoinv(k)
          b(k)=one+ dtz(k)*(khdz(k)+khdz(k+1))*rhoinv(k)
          c(k)=   - dtz(k)*khdz(k+1)*rhoinv(k)
-         d(k)=sqc(k)-dtz(k)*rhoinv(k)*(upcont(k+1)-upcont(k)+dncont(k+1)-dncont(k)) &
+         d(k)=sqc(k) + qcd(k)*delt                          &
+             &  - dtz(k)*rhoinv(k)*(upcont(k+1)-upcont(k)+dncont(k+1)-dncont(k)) &
              &  + det_sqc(k)*delt
       ENDDO
 
@@ -4566,7 +4568,8 @@ IF (bl_mynn_mixqt == 0) THEN
        c(k)=  -dtz(k)*khdz(k+1)*rhoinv(k)                   &
        &  - p5*dtz(k)*rhoinv(k)*s_aw1(k+1)                  &
        &  - p5*dtz(k)*rhoinv(k)*sd_aw1(k+1)
-       d(k)=sqc(k)  + dtz(k)*rhosfc*flqc*rhoinv(k) + qcd(k)*delt &
+       d(k)=sqc(k)  + dtz(k)*rhosfc*flqc*rhoinv(k)          &
+       &  + qcd(k)*delt                                     &
        &  - dtz(k)*rhoinv(k)*s_awqc1(k+1)                   &
        &  - dtz(k)*rhoinv(k)*sd_awqc1(k+1)                  &
        &  + det_sqc(k)*delt
