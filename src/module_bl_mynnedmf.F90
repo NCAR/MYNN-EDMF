@@ -956,7 +956,7 @@ contains
 !! eddy diffusivities with LES diffusivities, add TKE production from the
 !! horizontal deformation, and compute the horizontal eddy diffusivities.
     if (sa3dtke) then
-       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thlv1,qke1,def2_1, &
+       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thv1,qke1,def2_1, &
             &pfl,dfm1,dfh1,dfq1,pdk1,dku3d_h1,dku3d_e1,diss_les1, &
             &pdkh_sfc,tke_budget,qSHEAR1,qBUOY1                             )
     endif
