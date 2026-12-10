@@ -1463,12 +1463,12 @@ contains
           if (thv(k)-thv(k-1) > 1e-6) then
              Ndry(k)  = sqrt(gtr*( thv(k)-thv(k-1) )/dzk)
           elseif (thv(k)-thv(k-1) < -1e-6) then
-             Ndry(k)  = -1.*sqrt(-1.*gtr*( thv(k)-thv(k-1) )/dzk)
+             Ndry(k)  = -1._kind_phys*sqrt(-1._kind_phys*gtr*( thv(k)-thv(k-1) )/dzk)
           endif
           if (dtq > 1e-6) then
              Nmoist(k)= sqrt(gtr*dtq)
           elseif (dtq < -1e-6) then
-             Nmoist(k)= -1.*sqrt(gtr*-1.*dtq)
+             Nmoist(k)= -1._kind_phys*sqrt(gtr*(-1._kind_phys)*dtq)
           endif
        enddo
        
@@ -1583,12 +1583,12 @@ contains
           if (dthv >= zero) then
              Ndry(k)  = sqrt(gtr * dthv / dzk)
           else
-             Ndry(k)  = -1.*sqrt(-1.*gtr * dthv / dzk)
+             Ndry(k)  = -1._kind_phys*sqrt(-1._kind_phys*gtr * dthv / dzk)
           endif
           if (dtq >= zero) then
              Nmoist(k)= sqrt(gtr * dtq)
           else
-             Nmoist(k)= -1.*sqrt(gtr * -1. *dtq)
+             Nmoist(k)= -1._kind_phys*sqrt(gtr*(-1._kind_phys)*dtq)
           endif
        enddo
        
@@ -7066,7 +7066,7 @@ END SUBROUTINE GET_PBLH
                  upscalars(k+1,ip,ic) = scalarsn(ic)
                enddo
              endif
-             ktop = MAX(ktop,k)
+             ktop = MAX(ktop,k+1)
           ELSE
              if (debug_mf == 1 .and. i==idbg .and. j==jdbg) then
                 print*,"plume #:",ip," ktop=",ktop
