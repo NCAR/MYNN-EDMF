@@ -326,7 +326,7 @@ contains
  real(kind_phys), dimension(kts:kte)                  ::            &
        qc_bl1_old,qi_bl1_old,cldfra_bl1_old,dummy1,dummy2,          &
        diss_heat1,                                                  &
-       thl1,thv1,sqw1,                                              &
+       thl1,thv1,thlv1,sqw1,                                        &
        thl_tot1,qc_tot1,qi_tot1,                                    &
        dfm1, dfh1, dfq1, tcd1, qcd1,                                &
        pdk1, pdt1, pdq1, pdc1,                                      &
@@ -920,6 +920,7 @@ contains
        thl_tot1(k)=th1(k)  - xlvcp/ex1(k)*qc_tot1(k)  &
             &              - xlscp/ex1(k)*qi_tot1(k)
        thv1(k)    =th1(k)*(one+p608*sqv1(k) - (qc_tot1(k)+qi_tot1(k)))
+       thlv1(k)   =thl_tot1(k)*(one+p608*sqv1(k) - (qc_tot1(k)+qi_tot1(k)))
     enddo
 
     call mym_turbulence(                                 &
@@ -950,7 +951,7 @@ contains
 !! eddy diffusivities with LES diffusivities, add TKE production from the
 !! horizontal deformation, and compute the horizontal eddy diffusivities.
     if (bl_mynn_3dtke > 0) then
-       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thv1,qke1,def2_1,     &
+       call sa3dtke_mixing(kts,kte,dx,dz1,u1,v1,thlv1,qke1,def2_1,    &
             &psig_bl,dfm1,dfh1,dfq1,pdk1,dku3d_h1,dku3d_e1,diss_les1, &
             &pdkh_sfc,tke_budget,qSHEAR1,qBUOY1                       )
     endif
@@ -972,7 +973,9 @@ contains
 !>  - Calculate the heating due to dissipation of TKE
 !! Set max dissipative heating rate to 7.2 K per hour and limit heating above 100 mb.
     do k=kts,kte-1
-       diss_heat1(k) = min(max((qke1(k)**1.5_kind_phys)/(b1*max(p5*(el1(k)+el1(k+1)),one))/cp, zero),0.002_kind_phys)
+       eps_mynn      = qke1(k)**1.5_kind_phys / (b1*max(p5*(el1(k)+el1(k+1)),one))
+       eps_les        = diss_les1(k)*(p5*qke1(k))**1.5_kind_phys
+       diss_heat1(k) = min(max((psig_bl*eps_mynn + (one-psig_bl)*eps_les)/cp, zero), 0.002_kind_phys)
        diss_heat1(k) = diss_heat1(k) * exp(-10000._kind_phys/max(pres1(k),one)) 
     enddo
     diss_heat1(kte) = zero
@@ -1074,6 +1077,8 @@ contains
           dqke1(k)  = p5*(qke1(k)-dqke1(k))/delt
        enddo
        qSHEAR1      = dummy1
+       !restore the lowest-layer horizontal deformation source in the shear-production diagnostic.
+       if (bl_mynn_3dtke > 0) qSHEAR1(kts) = qSHEAR1(kts) + pdkh_sfc
        qBUOY1       = dummy2
        !! Upper boundary conditions
        k=kte
@@ -3236,7 +3241,10 @@ if (bl_mynn_3dtke > 0) then
    !qke dissipation coefficient is diss_les*sqrt(qke/2) and sources are doubled.
    DO k = kts,kte-1
       bp(k) = psig_bl*bp(k) + (one-psig_bl)*diss_les(k)*qkw(k)*sqrt(p5)
-      rp(k) = rp(k) + two*min(two*src3d(k), one)
+      !Claude suggested this:
+      !rp(k) = rp(k) + two*min(two*src3d(k), one)
+      !but, assuming the deformation terms comes in as TKE, not QKE, then only multiply by 2 one time
+      rp(k) = rp(k) + two*min(src3d(k), one)
    ENDDO
    !pdk(kts) was reset above to match the surface-layer similarity production,
    !which cancels the horizontal deformation production at kts+1, so add it back.
@@ -8460,8 +8468,8 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
     Psig_bl=one
     Psig_shcu=one
     !limit incoming pblh to be between 100 and 2000 m.
-    pblh2=min(2000._kind_phys, max(100._kind_phys, pblh))
-    dxdh=MAX(1.5_kind_phys*dx,ten)/pblh2
+    pblh2=min(1000._kind_phys, max(100._kind_phys, pblh))
+    dxdh=max(dx,one)/pblh2
     ! Honnert et al. 2011, TKE in PBL  *** original form used until 201605
     !Psig_bl= ((dxdh**2) + 0.07*(dxdh**0.667))/((dxdh**2) + &
     !         (3./21.)*(dxdh**0.67) + (3./42.))
@@ -8472,29 +8480,29 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
     Psig_bl= ((dxdh**2) + 0.106_kind_phys*(dxdh**0.667_kind_phys))/((dxdh**2) + &
          0.066_kind_phys*(dxdh**0.667_kind_phys) + 0.071_kind_phys)
 
-    !assume a larger mixing depth for nonlocal circulations
-    pblh2=min(3000._kind_phys, max(400._kind_phys, pblh)) + 500._kind_phys
+    !Remember that these functions should be very liberal (allowing nonlocal fluxes)
+    !because the mass-flux components have their own internal scale-adaptive design.
     dxdh=MAX(2.5_kind_phys*dx,ten)/pblh2
     ! Honnert et al. 2011, TKE in entrainment layer *** original form used until 201605
     !Psig_shcu= ((dxdh**2) + (4./21.)*(dxdh**0.667))/((dxdh**2) + &
     !         (3./20.)*(dxdh**0.67) + (7./21.))
 
     ! Honnert et al. 2011, TKE in cumulus
-    !Psig(i)= ((dxdh**2) + 1.67*(dxdh**1.4))/((dxdh**2) +1.66*(dxdh**1.4) +
+    !Psig= ((dxdh**2) + 1.67*(dxdh**1.4))/((dxdh**2) +1.66*(dxdh**1.4) +
     !0.2)
 
     ! Honnert et al. 2011, w'q' in PBL
-    !Psig(i)= 0.5 + 0.5*((dxdh**2) + 0.03*(dxdh**1.4) -
+    !Psig= 0.5 + 0.5*((dxdh**2) + 0.03*(dxdh**1.4) -
     !(4./13.))/((dxdh**2) + 0.03*(dxdh**1.4) + (4./13.))
     ! Honnert et al. 2011, w'q' in cumulus
     !Psig(i)= ((dxdh**2) - 0.07*(dxdh**1.4))/((dxdh**2) -0.07*(dxdh**1.4) +
     !0.02)
 
     ! Honnert et al. 2011, q'q' in PBL
-    !Psig(i)= 0.5 + 0.5*((dxdh**2) + 0.25*(dxdh**0.667) -0.73)/((dxdh**2)
+    !Psig= 0.5 + 0.5*((dxdh**2) + 0.25*(dxdh**0.667) -0.73)/((dxdh**2)
     !-0.03*(dxdh**0.667) + 0.73)
     ! Honnert et al. 2011, q'q' in cumulus
-    !Psig(i)= ((dxdh**2) - 0.34*(dxdh**1.4))/((dxdh**2) - 0.35*(dxdh**1.4)
+    !Psig= ((dxdh**2) - 0.34*(dxdh**1.4))/((dxdh**2) - 0.35*(dxdh**1.4)
     !+ 0.37)
 
     ! Hyeyum Hailey Shin and Song-You Hong 2013, TKE in PBL (same as Honnert's above)
@@ -8537,7 +8545,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
        &            psig_bl,dfm,dfh,dfq,pdk,dku3d_h,dku3d_e,diss_les, &
        &            pdkh_sfc,tke_budget,qSHEAR1,qBUOY1)
 
-    use module_bl_mynnedmf_common, only: gtr,zero,one,two,p5,kind_phys
+    use module_bl_mynnedmf_common, only: gtr,zero,one,two,three,p5,kind_phys
 
     integer,         intent(in)  :: kts,kte,tke_budget
     real(kind_phys), intent(in)  :: dx,psig_bl
@@ -8601,7 +8609,7 @@ SUBROUTINE SCALE_AWARE(dx,pblh,Psig_bl,Psig_shcu)
        !blend vertical diffusivities (dfm, dfh, dfq are K/dz)
        dfm(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfm(k)
        dfh(k) = (one-psig_bl)*kh_les/dzk + psig_bl*dfh(k)
-       dfq(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfq(k)
+       dfq(k) = (one-psig_bl)*km_les/dzk + psig_bl*dfq(k)*three
 
        !TKE production: blend the MYNN production with the LES shear and
        !buoyancy production, then add production from horizontal deformation.
