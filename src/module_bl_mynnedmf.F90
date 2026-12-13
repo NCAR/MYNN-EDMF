@@ -320,7 +320,7 @@ contains
  real(kind_phys), dimension(kts:kte), intent(out)     ::            &
        dku3d_h1,dku3d_e1
  real(kind_phys), dimension(kts:kte)                  :: diss_les1
- real(kind_phys):: pdkh_sfc
+ real(kind_phys):: pdkh_sfc,eps_les,eps_mynn
 
 !local
  real(kind_phys), dimension(kts:kte)                  ::            &
