@@ -244,10 +244,10 @@
 
 !--- optional input/output for the 3D-TKE option (bl_mynn_3dtke=1),
 !    following the FIU sa-3D-TKE implementation in the GFS sa-TKE-EDMF:
- real(kind_phys),intent(in),dimension(ims:ime,kms:kme,jms:jme),optional:: &
+ real(kind_phys),intent(in),dimension(ims:,kms:,jms:),optional:: &
     def_2,       &!horizontal deformation squared from the dynamical core (s-2)
     def_3         !3D TKE transport and pressure correlation from the dynamical core (m2 s-3)
- real(kind_phys),intent(out),dimension(ims:ime,kms:kme,jms:jme),optional:: &
+ real(kind_phys),intent(out),dimension(ims:,kms:,jms:),optional:: &
     dku3d_h,     &!horizontal eddy diffusivity for momentum, for the dynamical core (m2 s-1)
     dku3d_e       !horizontal eddy diffusivity for scalars and TKE, for the dynamical core (m2 s-1)
  integer:: sa3dtke1
@@ -852,14 +852,10 @@
        exch_m(i,k,j)  = km1(k)
     enddo
 
-    !--- output for the scale-aware 3D-TKE option:
-    if (present(dku3d_h)) then
+    !--- output for the 3D-TKE option:
+    if (sa3dtke1==1 .and. present(dku3d_h) .and. present(dku3d_e)) then
        do k = kts,kte
           dku3d_h(i,k,j) = dku3d_h1(k)
-       enddo
-    endif
-    if (present(dku3d_e)) then
-       do k = kts,kte
           dku3d_e(i,k,j) = dku3d_e1(k)
        enddo
     endif
