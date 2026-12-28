@@ -54,7 +54,7 @@ module module_bl_mynnedmf_tests
         restart_in, t_start_in, t_end_in, u, v, th, qv, qc, qi,                            &
         rublten, rvblten, rthblten, rqvblten, rqcblten, rqiblten,                          &
         qc_bl, qi_bl, cldfra_bl, el_pbl, qke, qsq, tsq, cov,                               &
-        sh, sm, qke_adv, pblh)       
+        sh, sm, qke_adv, pblh, bl_mynn_3dtke, dx_in)       
         
         implicit none
         
@@ -106,6 +106,12 @@ module module_bl_mynnedmf_tests
                                                                         sh,sm,qke_adv
         real, dimension(:,:), allocatable, intent(inout),  optional :: pblh
         logical :: is_warm_start
+
+        ! --- optional 3D-TKE test configuration ---
+        integer, intent(in), optional :: bl_mynn_3dtke
+        real,    intent(in), optional :: dx_in
+        integer :: sa3dtke
+        real, allocatable :: def_2(:,:,:), def_3(:,:,:), dku3d_h(:,:,:), dku3d_e(:,:,:)
 
         ! 2D arrays
         real, allocatable :: xland(:,:), ps(:,:), ts(:,:), qsfc(:,:), ust(:,:), ch(:,:),            &
@@ -216,6 +222,9 @@ module module_bl_mynnedmf_tests
         kde = nz
         delt = 18.
         dxc = 3000.
+        if (present(dx_in)) dxc = dx_in
+        sa3dtke = 0
+        if (present(bl_mynn_3dtke)) sa3dtke = bl_mynn_3dtke
 
         ! allocate(time(nt))
         allocate(character(len=19) :: time(nt))        
@@ -424,6 +433,16 @@ module module_bl_mynnedmf_tests
                                   start=[1,1,t], count=[1,1,1])
 
             dx2d = dxc
+
+            ! idealized dynamical-core input for the scale-aware 3D-TKE option
+            if (.not. allocated(def_2)) then
+                allocate(def_2(ims:ime, kms:kme, jms:jme), def_3(ims:ime, kms:kme, jms:jme))
+                allocate(dku3d_h(ims:ime, kms:kme, jms:jme), dku3d_e(ims:ime, kms:kme, jms:jme))
+            endif
+            def_2   = 1.0e-6   ! horizontal deformation squared (s-2)
+            def_3   = 0.0      ! 3D TKE transport and pressure correlation (m2 s-3)
+            dku3d_h = 0.0
+            dku3d_e = 0.0
             
             ! Read 3D for this timestep:(t,nz,1,1)
             status = nf90_inq_varid(ncid, "dz", varid)
@@ -574,6 +593,9 @@ module module_bl_mynnedmf_tests
                   bl_mynn_cloudmix     = bl_mynn_cloudmix    , bl_mynn_mixqt       = bl_mynn_mixqt      , &
                   bl_mynn_edmf_dd      = bl_mynn_edmf_dd     , bl_mynn_ess         = bl_mynn_ess        , &
                   bl_mynn_diags2d      = bl_mynn_diags2d     , bl_mynn_diags3d     = bl_mynn_diags3d    , &
+                  bl_mynn_3dtke        = sa3dtke             , def_2               = def_2              , &
+                  def_3                = def_3               , dku3d_h             = dku3d_h            , &
+                  dku3d_e              = dku3d_e             ,                                            &
 !#if(WRF_CHEM == 1)
                   mix_chem=mix_chem     , chem3d=chem3d         , vd3d=vd3d     , nchem=nchem           , &
                   ndvel=ndvel           ,                                                                 &
@@ -589,6 +611,18 @@ module module_bl_mynnedmf_tests
                         ' | Maxcldfra_pbl = ', maxcldfra_pbl(1,1)
             else
                 print '(A, I4, 1(A, F8.3))', 't =', t, ' | U = ', u_loc(1, 1, 1)
+            endif
+
+            if (sa3dtke == 1) then
+                if (any(dku3d_h(its:ite,kts:kte,jts:jte) < 0.0) .or. &
+                    any(dku3d_e(its:ite,kts:kte,jts:jte) < 0.0) .or. &
+                    any(qke_loc(its:ite,kts:kte,jts:jte) /= qke_loc(its:ite,kts:kte,jts:jte))) then
+                    print *, 'sa3dtke test FAIL: invalid horizontal diffusivity or tke'
+                    stop 1
+                endif
+                if (t == t_end) print '(A, 2(A, F10.3))', 'sa3dtke:', ' max dku3d_h = ',  &
+                    maxval(dku3d_h(its:ite,kts:kte,jts:jte)), ' max dku3d_e = ',            &
+                    maxval(dku3d_e(its:ite,kts:kte,jts:jte))
             endif
             
         enddo
@@ -697,6 +731,7 @@ module module_bl_mynnedmf_tests
         end if
 
         deallocate(time)
+        if (allocated(def_2)) deallocate(def_2, def_3, dku3d_h, dku3d_e)
         
         ! deallocate 2D arrays
         deallocate(xland,ps,ts,qsfc,ust,ch,hfx,qfx,wspd,znt,uoce,voce,                &
@@ -831,6 +866,67 @@ module module_bl_mynnedmf_tests
         end if
 
    end subroutine restart_test
+
+! ###########################################################################################
+! Blended MYNN 3D-TKE column physics: tridiagonal solver, LES limits of the
+! partition functions and a convective column.
+! ###########################################################################################
+   subroutine mynn_3dtke_test()
+        use module_bl_mynnedmf_3dtke
+        integer, parameter :: nz = 40
+        real :: a(nz), b(nz), c(nz), d(nz), x(nz)
+        real :: dzw(nz), dzm(nz), th(nz), qv(nz), u(nz), v(nz), tke(nz)
+        real :: dthrdn(nz), elmin(nz), dlk(nz), nlflux(nz)
+        real :: gamu, gamv, hpbl, km, kh
+        integer :: k, kpbl
+
+        ! tridiag: diagonally dominant system with known solution
+        do k = 1, nz
+          x(k) = sin(0.3*k)
+          a(k) = -1.0; b(k) = 4.0; c(k) = -1.0
+        end do
+        a(1) = 0.0
+        do k = 1, nz
+          d(k) = b(k)*x(k)
+          if (k > 1)  d(k) = d(k) + a(k)*x(k-1)
+          if (k < nz) d(k) = d(k) + c(k)*x(k+1)
+        end do
+        call tridiag(nz, a, b, c, d)
+        if (maxval(abs(d - x)) > 1.0e-10) error stop 'mynn_3dtke_test: tridiag failed'
+
+        ! LES limit: no nonlocal or mesoscale weighting at dx <= 100 m
+        if (mynn_pu(100.,1000.) /= 0. .or. mynn_pthl(100.,1000.) /= 0. .or. mynn_pthnl(100.,1000.) /= 0.) &
+          error stop 'mynn_3dtke_test: LES limit of partition functions'
+        if (mynn_pu(1.e5,1000.) < 0.99) error stop 'mynn_3dtke_test: mesoscale limit of pu'
+
+        ! convective boundary layer: 1 km mixed layer capped by a 5 K/km inversion
+        do k = 1, nz
+          dzw(k) = 50.0
+          th(k)  = 300.0
+          if (k*50.0 > 1000.0) th(k) = 300.0 + 0.005*(k*50.0 - 1000.0)
+          qv(k)  = 0.0
+          u(k)   = 5.0
+          v(k)   = 0.0
+          tke(k) = 0.5
+        end do
+        dzm = 50.0
+        call mynn_dthdz_column(nz, dzw, dzm, th, 300.5, th(nz)+0.25, dthrdn)
+        call mynn_nonlocal_flux(nz, 3000., dzw, u, v, th, qv, 0.608, 0.3, 0.2, -1.0, 5.0, &
+                               nlflux, gamu, gamv, hpbl, kpbl)
+        if (hpbl < 900. .or. hpbl > 1200.) error stop 'mynn_3dtke_test: PBL height'
+        if (maxval(nlflux) <= 0. .or. any(nlflux(kpbl+1:) /= 0.)) error stop 'mynn_3dtke_test: nonlocal flux'
+        if (gamu >= 0. .or. gamv /= 0.) error stop 'mynn_3dtke_test: nonlocal momentum'
+        call mynn_free_atmos_length(nz, dzw, tke, th, elmin)
+        call mynn_meso_length_scale(nz, dzw, tke, dthrdn, hpbl, elmin, -0.01, 0.2, dlk)
+        if (any(dlk <= 0.) .or. any(elmin <= 0.)) error stop 'mynn_3dtke_test: length scales'
+
+        ! MYNN horizontal K is clipped by the explicit stability bound only
+        call mynn_horizontal_k(50., 80., 1000., 1000., 2., 10., 0.1, km, kh)
+        if (km /= 50. .or. kh /= 80.) error stop 'mynn_3dtke_test: unclipped K'
+        call mynn_horizontal_k(5000., -1., 1000., 1000., 2., 10., 0.1, km, kh)
+        if (km /= 2500. .or. kh /= 0.) error stop 'mynn_3dtke_test: clipped K'
+        print *, 'mynn_3dtke_test passed'
+   end subroutine mynn_3dtke_test
 
 end module module_bl_mynnedmf_tests
 

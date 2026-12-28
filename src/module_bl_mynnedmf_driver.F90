@@ -132,6 +132,9 @@
                   bl_mynn_mixscalars, bl_mynn_mixaerosols, bl_mynn_mixnumcon ,                      &
                   bl_mynn_cloudmix  , bl_mynn_mixqt     , bl_mynn_edmf_dd    , bl_mynn_ess        , &
                   bl_mynn_diags2d   , bl_mynn_diags3d   ,                                           &
+                  !optional 3D-TKE option, input, and output
+                  bl_mynn_3dtke     , def_2             , def_3              ,                      &
+                  dku3d_h           , dku3d_e           ,                                           &
                   !smoke/dust
                   mix_chem          , nchem             , ndvel              , enh_mix            , &
                   chem3d            , settle3d          , vd3d               ,                      &
@@ -181,7 +184,9 @@
     tke_budget,         &!
     bl_mynn_diags2d,    &!
     bl_mynn_diags3d
-
+ integer,intent(in),optional:: &
+    bl_mynn_3dtke        !0: off (default), 1: on (requires def_2; def_3 is optional)
+ 
  integer,intent(in):: &
     initflag,           &!
     spp_pbl              !
@@ -236,6 +241,17 @@
 
  real(kind_phys),intent(in),dimension(ims:ime,kms:kme,jms:jme),optional:: &
     pattern_spp   !
+
+!--- optional input/output for the 3D-TKE option (bl_mynn_3dtke=1),
+!    following the FIU sa-3D-TKE implementation in the GFS sa-TKE-EDMF:
+ real(kind_phys),intent(in),dimension(ims:,kms:,jms:),optional:: &
+    def_2,       &!horizontal deformation squared from the dynamical core (s-2)
+    def_3         !3D TKE transport and pressure correlation from the dynamical core (m2 s-3)
+ real(kind_phys),intent(out),dimension(ims:,kms:,jms:),optional:: &
+    dku3d_h,     &!horizontal eddy diffusivity for momentum, for the dynamical core (m2 s-1)
+    dku3d_e       !horizontal eddy diffusivity for scalars and TKE, for the dynamical core (m2 s-1)
+ integer:: sa3dtke1
+ real(kind_phys),dimension(kts:kte):: def2_1,def3_1,dku3d_h1,dku3d_e1
 
 
 !--- inout arguments:
@@ -434,6 +450,11 @@
     allocate(qshear1(kts:kte),  source=zero)
     allocate(qbuoy1(kts:kte),   source=zero)
     allocate(qdiss1(kts:kte),   source=zero)
+ endif
+
+ sa3dtke1 = 0
+ if (present(bl_mynn_3dtke) .and. present(def_2)) then
+    if (bl_mynn_3dtke == 1) sa3dtke1 = 1
  endif
 
  if (present(enh_mix)) then
@@ -702,6 +723,20 @@
     endif
     scalars     = zero
 
+    !--- input for the scale-aware 3D-TKE option:
+    def2_1 = zero
+    def3_1 = zero
+    if (sa3dtke1 == 1) then
+       do k = kts,kte
+          def2_1(k) = def_2(i,k,j)
+       enddo
+       if (present(def_3)) then
+          do k = kts,kte
+             def3_1(k) = def_3(i,k,j)
+          enddo
+       endif
+    endif
+
 
     if (debug) then
       print*,"In mynnedmf driver, just before the call to mynnedmf"
@@ -768,6 +803,11 @@
             bl_mynn_cloudmix   = bl_mynn_cloudmix     , &
             bl_mynn_mixqt      = bl_mynn_mixqt        , &
             bl_mynn_ess        = bl_mynn_ess          , &
+            bl_mynn_3dtke      = sa3dtke1             , &
+            def2_1             = def2_1               , &
+            def3_1             = def3_1               , &
+            dku3d_h1           = dku3d_h1             , &
+            dku3d_e1           = dku3d_e1             , &
             spp_pbl            = spp_pbl              , &
             kts = kts , kte = kte , errmsg = errmsg , errflg = errflg )
 
@@ -811,6 +851,14 @@
        exch_h(i,k,j)  = kh1(k)
        exch_m(i,k,j)  = km1(k)
     enddo
+
+    !--- output for the 3D-TKE option:
+    if (sa3dtke1==1 .and. present(dku3d_h) .and. present(dku3d_e)) then
+       do k = kts,kte
+          dku3d_h(i,k,j) = dku3d_h1(k)
+          dku3d_e(i,k,j) = dku3d_e1(k)
+       enddo
+    endif
 
     !--- inout tendencies:
     do k = kts,kte
